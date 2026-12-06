@@ -1,0 +1,10 @@
+{
+  "_note": "試作のゾーン。範囲(bbox)は地図から読んだ概算で、現地で確かめて直す。重なるときは面積の小さいゾーンを優先。どこにも入らないときは中心がいちばん近いゾーンを使う。habitats は、そのゾーンで plants.json の habitats がどれだけ当てはまりやすいか(0〜1)。",
+  "zones": [
+    {"id":"ZN_HANASAKI","name":"花咲山まわり（林と草地）","bbox":[35.985,139.118,35.998,139.138],"habitats":{"forest":1,"edge":1,"grass":0.8,"stream":0.4,"plantation":0.4,"town":0.2}},
+    {"id":"ZN_YOKOZE_TOWN","name":"横瀬の町なか・農地","bbox":[35.978,139.100,35.995,139.125],"habitats":{"town":1,"grass":1,"edge":0.8,"stream":0.6,"forest":0.2,"plantation":0.1}},
+    {"id":"ZN_BUKO_FOOT","name":"武甲山の麓（植林と沢）","bbox":[35.965,139.095,35.985,139.140],"habitats":{"plantation":1,"forest":1,"stream":0.9,"edge":0.7,"town":0.2,"grass":0.2}},
+    {"id":"ZN_YOKOZE","name":"横瀬町（全域）","bbox":[35.955,139.070,36.020,139.170],"habitats":{"forest":0.8,"edge":0.8,"town":0.7,"grass":0.7,"stream":0.7,"plantation":0.7}},
+    {"id":"ZN_CHICHIBU","name":"秩父地域（広域）","bbox":[35.800,138.800,36.150,139.300],"habitats":{"forest":0.8,"edge":0.8,"town":0.6,"grass":0.6,"stream":0.7,"plantation":0.8}}
+  ]
+}
