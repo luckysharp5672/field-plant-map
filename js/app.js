@@ -84,7 +84,7 @@ window.App = (function () {
       <div class="icons">${C.ICONS.map((ic) => `<button class="ico ${ic === joinIcon ? 'on' : ''}" data-icon="${ic}">${ic}</button>`).join('')}</div>
       ${taken ? `<div class="warn"><b>「${esc(taken)}」さんは登録ずみです。</b><br>前に登録したご本人ですか？<div class="row2"><button class="btn" data-x="claim">はい、私です</button><button class="btn ghost" data-x="other">別の人です</button></div></div>` : ''}
       <button class="btn block big" data-x="join">はじめる</button>
-      <p class="muted small">写真は、植物の判定のために AI サービスへ送られます。人の顔は写さないようにしてください。</p></div>`;
+      <p class="muted small">写真は、植物の判定のために外部のサービス（Pl@ntNet）へ送られます。人の顔は写さないようにしてください。</p></div>`;
     if (taken) $('#jname').value = taken;
   }
   async function join(claim) {
@@ -117,6 +117,7 @@ window.App = (function () {
       <section class="card"><h3>植物を撮る</h3>
         <label class="photopick big" id="pickbtn"><input type="file" accept="image/*" capture="environment" id="fphoto" hidden>📷 撮る・えらぶ</label>
         <p class="muted small">葉・花・実など、特徴がわかる部分をアップで。1回に1枚。</p>
+        <p class="muted small">植物の判定：<a href="https://my.plantnet.org/" target="_blank" rel="noopener">Powered by Pl@ntNet</a></p>
         <div id="gpsline" class="muted small"></div>
       </section>
       <div id="pendingbox"></div>
