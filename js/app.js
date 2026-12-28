@@ -19,6 +19,7 @@ window.App = (function () {
   let busy = false, pendingN = 0, current = null; // current: 直近に撮った観察の id
   let map = null, layer = null, mapFilter = { plant: '', who: '' };
   let hostKey = '';
+  const GAME = Api.MOCK || P.has('game'); // くさのこ（試作）。本番では ?game を付けたときだけ
 
   function me() { return model && model.people[pid]; }
 
@@ -26,7 +27,7 @@ window.App = (function () {
     app.innerHTML = `<header class="top"><span class="ttl">🌿 ${esc(C.TITLE)}</span><span class="me" id="me"></span></header>
       <main id="main"><p class="muted">読み込み中…</p></main>
       <nav class="nav" id="nav" hidden></nav><div id="sheet"></div>`;
-    try { await Model.loadData(); } catch (e) { $('#main').innerHTML = '<div class="card"><h3>データを読めません</h3><p>' + esc(e.message) + '</p></div>'; return; }
+    try { await Model.loadData(); if (GAME) await Kusa.load(); } catch (e) { $('#main').innerHTML = '<div class="card"><h3>データを読めません</h3><p>' + esc(e.message) + '</p></div>'; return; }
     document.addEventListener('click', onClick);
     document.addEventListener('change', onChange);
     window.addEventListener('online', flush);
@@ -45,6 +46,7 @@ window.App = (function () {
 
   function tabs() {
     const t = [['shoot', '📷', '撮る'], ['map', '🗺️', '地図'], ['guide', '📖', 'ずかん'], ['mine', '🗂️', 'きろく']];
+    if (GAME) t.push(['game', '🌱', 'なかま']);
     if (HOST) t.push(['host', '⚙️', '管理']);
     return t;
   }
@@ -59,7 +61,9 @@ window.App = (function () {
     else if (tab === 'map') renderMap();
     else if (tab === 'guide') renderGuide();
     else if (tab === 'mine') renderMine();
-    else renderHost();
+    else if (tab === 'game' && GAME) renderGame();
+    else if (tab === 'host' && HOST) renderHost();
+    else renderShoot();
     refreshSheet();
   }
   function setTab(t) { tab = t; LS.set('tab', t); if (map) { map.remove(); map = null; } $('#main').innerHTML = ''; $('#main')._html = ''; update(); window.scrollTo(0, 0); }
@@ -211,7 +215,7 @@ window.App = (function () {
     const shown = o.plant || first;
     return `<section class="card result">
       <div class="rhead">${o.photo ? `<img class="ph" data-photo="${o.id}" ${Model.cachedPhoto(o.id) ? `src="${Model.cachedPhoto(o.id)}"` : ''} alt="">` : ''}<div>${stateTag(o)}<div class="muted small">${U.hm(o.at)}${o.lat != null ? ' 📍' : ' （位置なし）'}</div></div></div>
-      ${head}${plantCard(shown, true)}
+      ${head}${GAME && o.pid === pid && o.found && Kusa.has(o.plantId) ? '<button class="btn block big" data-tab="game">🌱 くさのこに会う</button>' : ''}${plantCard(shown, true)}
       ${choiceButtons(o, ai, first, second)}
     </section>`;
   }
@@ -350,6 +354,11 @@ window.App = (function () {
     setMain(`<div class="feedhd"><b>じぶんの記録 ${list.length}件</b></div>
       ${list.map((o) => `<article class="dex got" data-open="${o.id}"><img class="th" data-photo="${o.id}" ${Model.cachedPhoto(o.id) ? `src="${Model.cachedPhoto(o.id)}"` : ''} alt="">
         <div><b>${esc(o.label)}</b> ${stateTag(o)}<div class="muted small">${U.hm(o.at)}${o.lat != null ? ' 📍' : ''}</div></div></article>`).join('') || '<p class="muted center">「撮る」から送ってみましょう</p>'}`);
+  }
+
+  // ---------- なかま（くさのこ。中身は js/game/） ----------
+  function renderGame() {
+    Kusa.render($('#main'), model.obs, pid, { pid, obs: () => model.obs, plant: Model.plant, store: LS, mock: Api.MOCK, month: Number(P.get('month')) || 0 });
   }
 
   // ---------- 管理（?host） ----------
