@@ -65,7 +65,7 @@ window.Kusa = (function () {
       <input id="kcode" readonly value="${code()}"><button class="btn block" data-k="copy">コードをコピー</button></section>` : '';
     return `<section class="card"><h3>なかま ${mine.length} / ${data.characters.length}</h3>
       <p class="small">植物を撮って名前がわかると、キャラが生まれます。</p>${seeds ? `<p class="small">🌰 なぞのたねが ${seeds}こ。「きろく」で名前を確定すると芽を出します。</p>` : ''}</section>${cards}${take}
-      ${opt.mock && mine.length < data.characters.length ? '<button class="btn ghost block" data-k="demo">（模擬モード）見本の4体を呼ぶ</button>' : ''}`;
+      ${opt.mock && mine.length < data.characters.length ? '<button class="btn ghost block" data-k="demo">（模擬モード）見本を呼ぶ</button>' : ''}`;
   }
 
   async function copy() {
