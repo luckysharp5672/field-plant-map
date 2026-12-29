@@ -32,7 +32,12 @@ window.Kusa = (function () {
   const sprite = (ch, n, cls) => `<img class="kspr ${cls || ''}" src="${ch.img}_front.webp" alt="${esc(ch.name)}" style="${look(n)}">`;
 
   // ゲーム（Godot）へ持っていくコード。読むのは godot/scripts/core/roster.gd
-  const code = () => 'KUSA1:' + btoa(JSON.stringify({ list: mine.map((n) => ({ id: n.ch.id, count: n.count, seed: n.seed })) }));
+  // pins は植物を見つけた場所（新しい順に 200 件まで）。btoa は日本語を扱えないので \u の形にする
+  const pins = () => opt.obs().filter((o) => o.pid === opt.pid && o.found && o.lat != null && opt.plant(o.plantId))
+    .sort((a, b) => b.at - a.at).slice(0, 200)
+    .map((o) => ({ n: opt.plant(o.plantId).name, lat: +o.lat.toFixed(6), lng: +o.lng.toFixed(6), at: o.at }));
+  const ascii = (s) => s.replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  const code = () => 'KUSA1:' + btoa(ascii(JSON.stringify({ list: mine.map((n) => ({ id: n.ch.id, count: n.count, seed: n.seed })), pins: pins() })));
 
   function render(el, obs, pid, options) {
     root = el; opt = options; mine = collect(obs, pid);
@@ -61,7 +66,7 @@ window.Kusa = (function () {
         <div class="small">なかよし ${'♥'.repeat(Math.min(5, n.count))}</div>
         <div class="small muted">${esc(p.traits)}</div></div><button class="btn small" data-k="start" data-id="${c.id}">バトル</button></article>`;
     }).join('');
-    const take = mine.length ? `<section class="card"><h3>RPGアプリに連れていく（試作）</h3><p class="small">このコードをコピーして、RPG「くさのこの旅」（Android・PC）の「なかまを迎える」に貼ります。</p>
+    const take = mine.length ? `<section class="card"><h3>RPGアプリに連れていく（試作）</h3><p class="small">このコードをコピーして、RPG「くさのこの旅」（Android・PC）の「なかまを迎える」に貼ります。植物を見つけた場所も入るので、人に見せないでください。</p>
       <input id="kcode" readonly value="${code()}"><button class="btn block" data-k="copy">コードをコピー</button></section>` : '';
     return `<section class="card"><h3>なかま ${mine.length} / ${data.characters.length}</h3>
       <p class="small">植物を撮って名前がわかると、キャラが生まれます。</p>${seeds ? `<p class="small">🌰 なぞのたねが ${seeds}こ。「きろく」で名前を確定すると芽を出します。</p>` : ''}</section>${cards}${take}
