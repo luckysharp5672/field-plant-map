@@ -6,7 +6,7 @@ window.KusaBattle = (function () {
   const R = window.KusaRules, esc = U.esc;
   let B = null, root = null;
 
-  const img = (ch, side, style) => `<img class="kspr" src="${ch.img}_${side}.webp" alt="${esc(ch.name)}" style="${style || ''}">`;
+  const img = (ch, side, style) => `<img class="kspr" src="${ch[side]}" alt="${esc(ch.name)}" style="${style || ''}">`;
   const me = () => B.team[B.cur];
 
   function start(el, o) {

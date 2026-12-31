@@ -33,6 +33,7 @@ input[type=text], input:not([type]), input[type=password], select { width: 100%;
 .ico { font-size: 1.5em; width: 46px; height: 46px; border-radius: 12px; border: 2px solid var(--line); background: #fff; } .ico.on { border-color: var(--theme); background: #E8F3F0; }
 .warn { background: #FFF4E0; border: 1px solid #E6C27A; border-radius: 12px; padding: 12px; margin: 10px 0; }
 .row2 { display: flex; gap: 8px; align-items: center; justify-content: space-between; margin-top: 8px; } .row2 .btn { flex: 1; }
+.row2 input { flex: 2; min-width: 0; }
 .photopick { display: block; text-align: center; border: 2px dashed var(--sky); border-radius: 14px; padding: 34px 10px; color: var(--navy); font-weight: 700; background: #F5FBFC; font-size: 1.2em; }
 .card.pend { background: #FFFBE6; border-color: #E6D27A; }
 .rhead { display: flex; gap: 12px; align-items: center; margin-bottom: 8px; }
@@ -56,3 +57,13 @@ input[type=text], input:not([type]), input[type=password], select { width: 100%;
 .dex .th { width: 56px; height: 56px; object-fit: cover; border-radius: 10px; background: #dfe8e6; flex: none; }
 .feedhd { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
 .hrow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: .9em; }
+
+.passbox { font-size: 1.8em; letter-spacing: .2em; margin: 4px 0; }
+.top .me button { font: inherit; color: inherit; }
+.hrow .th { width: 72px; height: 48px; object-fit: contain; }
+#eventbox { margin-bottom: 14px; }
+.tips { margin: 8px 0; padding-left: 1.3em; line-height: 1.7; color: var(--muted); }
+.photopick[hidden] { display: none; }
+.shots { display: flex; gap: 8px; margin: 8px 0; }
+.shots img { width: calc((100% - 16px) / 3); aspect-ratio: 1; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); }
+label.btn.block { display: block; text-align: center; box-sizing: border-box; }

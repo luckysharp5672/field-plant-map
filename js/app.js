@@ -11,8 +11,13 @@ window.App = (function () {
   const $ = (s, el) => (el || document).querySelector(s);
   const esc = U.esc;
 
+  const newPid = () => 'p' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
   let pid = LS.get('pid', '');
-  if (!pid) { pid = 'p' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); LS.set('pid', pid); }
+  if (!pid) { pid = newPid(); LS.set('pid', pid); }
+  // 人ごとの鍵（家族で1台を使うとき、切り替えても送信待ちを本人の分として送れる）
+  let token = (LS.get('tokens', {}) || {})[pid] || '';
+  let joinPass = [];
+  function remember(p, t) { pid = p; token = t; LS.set('pid', p); if (t) { const m = LS.get('tokens', {}) || {}; m[p] = t; LS.set('tokens', m); } Api.setAuth({ pid: p, token: t, key: hostKey }); }
   let tab = LS.get('tab', 'shoot');
   let model = null, joinIcon = C.ICONS[Math.floor(Math.random() * C.ICONS.length)];
   let lastGps = LS.get('gps', null);   // {lat,lng,acc,at}
@@ -21,7 +26,7 @@ window.App = (function () {
   let hostKey = '';
   const GAME = Api.MOCK || P.has('game'); // くさのこ（試作）。本番では ?game を付けたときだけ
 
-  function me() { return model && model.people[pid]; }
+  function me() { return token && model && model.status.authed !== false && model.people[pid]; }
 
   async function start(app) {
     app.innerHTML = `<header class="top"><span class="ttl">🌿 ${esc(C.TITLE)}</span><span class="me" id="me"></span></header>
@@ -33,8 +38,10 @@ window.App = (function () {
     window.addEventListener('online', flush);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); flush(); } });
     Model.onChange((m) => { model = m; update(); });
+    Api.setAuth({ pid, token });
     await poll(true);
     setInterval(() => { if (!document.hidden) { poll(); flush(); } }, 10000);
+    await loadDraft(); update();
     flush();
     warmGps();
   }
@@ -56,7 +63,7 @@ window.App = (function () {
     nav.hidden = false;
     nav.style.gridTemplateColumns = `repeat(${tabs().length},1fr)`;
     nav.innerHTML = tabs().map(([k, ic, t]) => `<button data-tab="${k}" class="${tab === k ? 'on' : ''}"><span class="ic">${ic}</span>${t}</button>`).join('');
-    $('#me').textContent = me().icon + ' ' + me().name;
+    $('#me').innerHTML = `<button class="link" data-x="switch">${esc(me().icon)} ${esc(me().name)} ▾</button>`;
     if (tab === 'shoot') renderShoot();
     else if (tab === 'map') renderMap();
     else if (tab === 'guide') renderGuide();
@@ -74,27 +81,62 @@ window.App = (function () {
   }
 
   // ---------- 参加登録 ----------
-  function renderJoin(taken) {
-    $('#nav').hidden = true;
+  function renderJoin(msg) {
+    const keep = { name: ($('#jname') || {}).value || '', code: ($('#jcode') || {}).value || P.get('code') || '' };
+    $('#nav').hidden = true; $('#me').textContent = '';
     $('#main').innerHTML = `<div class="card" id="joincard"><p class="kicker">${esc(C.SUB)}</p>
       <h2>歩きながら見つけた植物を、<br>みんなの地図に</h2>
-      <p>植物を撮ると、その場所とこの季節に見られる植物の中から名前の候補が出ます。見つけた場所は地図にピンで残ります。</p>
+      <p>植物を撮ると名前の候補が出て、植物から生まれた「くさのこ」が仲間になります。</p>
       <label class="lbl">ニックネーム</label><input id="jname" maxlength="20" placeholder="例：いしころ" autocomplete="nickname">
       <label class="lbl">アイコン</label>
       <div class="icons">${C.ICONS.map((ic) => `<button class="ico ${ic === joinIcon ? 'on' : ''}" data-icon="${ic}">${ic}</button>`).join('')}</div>
-      ${taken ? `<div class="warn"><b>「${esc(taken)}」さんは登録ずみです。</b><br>前に登録したご本人ですか？<div class="row2"><button class="btn" data-x="claim">はい、私です</button><button class="btn ghost" data-x="other">別の人です</button></div></div>` : ''}
+      <label class="lbl">合言葉の絵（3つ、順番もおぼえてね）</label>
+      <p class="passbox" id="passbox">${passText()}</p>
+      <div class="icons">${C.PASS.map((ic, i) => `<button class="ico" data-pass="${i}">${ic}</button>`).join('')}</div>
+      <button class="link small" data-x="passclear">えらび直す</button>
+      <label class="lbl">参加の言葉（イベントのときは、進行役から聞いて入れる）</label><input id="jcode" maxlength="20" autocomplete="off">
+      ${msg ? `<div class="warn">${esc(msg)}</div>` : ''}
       <button class="btn block big" data-x="join">はじめる</button>
-      <p class="muted small">写真は、植物の判定のために外部のサービス（Pl@ntNet）へ送られます。人の顔は写さないようにしてください。</p></div>`;
-    if (taken) $('#jname').value = taken;
+      <p class="muted small">前に登録した人は、同じ名前と合言葉の絵で入れます。イベント中に撮った植物は、場所と写真が参加者みんなの地図に載ります。それ以外は自分だけに見えます。写真は、植物の判定のために外部のサービス（Pl@ntNet）へ送られます。人の顔は写さないようにしてください。</p></div>`;
+    $('#jname').value = keep.name; $('#jcode').value = keep.code;
   }
-  async function join(claim) {
+  const passText = () => [0, 1, 2].map((i) => joinPass[i] === undefined ? '○' : C.PASS[joinPass[i]]).join(' ');
+  async function join() {
     const name = $('#jname').value.trim();
     if (!name) { U.toast('ニックネームを入れてください', true); return; }
-    const r = await Api.call({ action: 'join', pid, name, icon: joinIcon, claim: !!claim });
-    if (!r.ok) { if (r.taken) renderJoin(name); else U.toast(r.error, true); return; }
-    if (r.pid !== pid) { pid = r.pid; LS.set('pid', pid); }
+    if (joinPass.length < 3) { U.toast('合言葉の絵を3つえらんでください', true); return; }
+    const req = { action: 'join', token: '', name, icon: joinIcon, pass: joinPass.join('-'), code: $('#jcode').value.trim() };
+    let r = await Api.call(Object.assign({ pid }, req));
+    if (r.newPid) { remember(newPid(), ''); r = await Api.call(Object.assign({ pid }, req)); }   // この端末の番号が、別の名前で使われている
+    if (!r.ok) { renderJoin(r.error); return; }
+    remember(r.pid, r.token); joinPass = [];
+    Model.reset();
     $('#main').innerHTML = '';
     await Model.syncNow();
+  }
+  // 使う人を切り替える（記録はサーバーに残る。戻るときは同じ名前と合言葉）
+  function switchUser() {
+    if (!window.confirm('使う人を切り替えますか？\nもどるときは、同じ名前と合言葉の絵で入ります。')) return;
+    KusaBattle.stop();
+    token = ''; current = null; joinPass = [];
+    remember(newPid(), '');
+    Model.reset();
+    closeSheet(); if (map) { map.remove(); map = null; }
+    $('#main').innerHTML = ''; $('#main')._html = ''; tab = 'shoot'; LS.set('tab', tab);
+    model = null; renderJoin();
+    Model.syncNow();
+  }
+  // イベントに入る（前に登録した人が、次のイベントに参加するとき）
+  async function enterEvent() {
+    const r = await Api.call({ action: 'enter', code: $('#ecode').value.trim() });
+    if (!r.ok) { U.toast(r.error, true); return; }
+    U.toast('参加しました'); Model.reset(); await Model.syncNow();
+  }
+  function eventCard() {
+    const s = (model && model.status) || {};
+    if (s.event && s.member) return `<p class="small ok">📣 ${esc(s.event.name)}：撮った植物は、参加者みんなの地図に載ります</p>`;
+    const own = '<p class="muted small">撮った記録は、あなただけに見えます。</p>';
+    return s.event ? `${own}<div class="row2"><input id="ecode" maxlength="20" placeholder="参加の言葉"><button class="btn" data-x="enter">「${esc(s.event.name)}」に参加</button></div>` : own;
   }
 
   // ---------- 位置 ----------
@@ -116,10 +158,12 @@ window.App = (function () {
     m.innerHTML = `<div id="shoot">
       <section class="card"><h3>植物を撮る</h3>
         <label class="photopick big" id="pickbtn"><input type="file" accept="image/*" capture="environment" id="fphoto" hidden>📷 撮る・えらぶ</label>
-        <p class="muted small">葉・花・実など、特徴がわかる部分をアップで。1回に1枚。</p>
+        <ul class="tips small" id="shoottips"><li>花か葉を、画面いっぱいに大きく</li><li>ほかの草がまざらないように</li><li>明るい所で、ぶれないように</li></ul>
         <p class="muted small">植物の判定：<a href="https://my.plantnet.org/" target="_blank" rel="noopener">Powered by Pl@ntNet</a></p>
         <div id="gpsline" class="muted small"></div>
       </section>
+      <div id="draftbox"></div>
+      <div id="eventbox"></div>
       <div id="pendingbox"></div>
       <div id="resultbox"></div></div>`;
     updateShootStatus();
@@ -129,6 +173,9 @@ window.App = (function () {
     if (g) g.innerHTML = lastGps && Date.now() - lastGps.at < 300000 ? `<span class="ok">📍 位置OK（誤差 約${Math.round(lastGps.acc)}m）</span>` : '📍 撮るときに位置も取ります（許可してください）';
     const pb = $('#pendingbox');
     if (pb) pb.innerHTML = pendingN ? `<div class="card pend">⏳ 送信待ち ${pendingN}件<br><small>電波が戻ると自動で送ります。</small> <button class="btn small ghost" data-x="flush">いま送る</button></div>` : '';
+    const eb = $('#eventbox'), ev = eventCard();
+    if (eb && eb._html !== ev) { eb._html = ev; eb.innerHTML = ev; }
+    drawDraft();
     const rb = $('#resultbox');
     if (rb && current) {
       const o = model && model.obs.find((x) => x.id === current.id);
@@ -137,22 +184,41 @@ window.App = (function () {
     } else if (rb) rb.innerHTML = '';
   }
 
-  async function shrink(file) {
+  async function shrink(file, max, q, limit) {
     const url = URL.createObjectURL(file);
     try {
       const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-      let max = 1024, q = 0.78, out = '';
+      let out = '';
       for (let k = 0; k < 6; k++) {
         const s = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
         const cv = document.createElement('canvas');
         cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
         out = cv.toDataURL('image/jpeg', q);
-        if (out.length < 330000) break;
+        if (out.length < limit) break;
         max = Math.round(max * 0.8); q = Math.max(0.5, q - 0.06);
       }
       return out;
     } finally { URL.revokeObjectURL(url); }
+  }
+
+  // ---- 撮影中の1株（送る前。花・葉など 3枚まで足せる） ----
+  // 送信待ちの箱に draft として置くので、途中で画面が読み直されても消えない
+  const MAX_SHOTS = 3;
+  let draft = null;
+  async function loadDraft() { draft = (await Queue.all()).find((it) => it.draft && it.pid === pid) || null; }
+  function drawDraft() {
+    const box = $('#draftbox');
+    if (!box) return;
+    const mine = draft && draft.pid === pid ? draft : null;
+    const pick = $('#pickbtn'); if (pick) pick.hidden = !!mine;
+    const html = !mine ? '' : `<div class="card draft"><h3>この植物の写真（${mine.images.length}/${MAX_SHOTS}）</h3>
+      <div class="shots">${mine.images.map((d) => `<img src="${d}" alt="">`).join('')}</div>
+      ${mine.images.length < MAX_SHOTS ? `<p class="small">同じ株の<b>ちがう部分</b>（花・葉・実・幹）を足すと、当たりやすくなります。</p>
+      <label class="btn ghost block">＋ もう1枚とる<input type="file" accept="image/*" capture="environment" id="fmore" hidden></label>` : ''}
+      <button class="btn block big" data-x="send">🔍 これで判定する</button>
+      <button class="link small" data-x="dropdraft">撮り直す</button></div>`;
+    if (box._html !== html) { box._html = html; box.innerHTML = html; }
   }
 
   async function onPhoto(file) {
@@ -161,17 +227,42 @@ window.App = (function () {
     const rb = $('#resultbox');
     rb.innerHTML = '<div class="card center"><p>📷 写真を小さくしています…</p></div>';
     try {
-      const photo = await shrink(file);
-      rb.innerHTML = '<div class="card center"><p>📍 位置を確かめています…</p></div>';
-      const at = Date.now();
-      const g = (lastGps && at - lastGps.at < 60000) ? lastGps : await getGps(8000);
-      const item = { cid: U.newId(), pid, photo, lat: g ? g.lat : null, lng: g ? g.lng : null, acc: g ? g.acc : null, at };
-      await Queue.put(item);
-      Model.setPhoto(item.cid, photo);
-      rb.innerHTML = '<div class="card center"><p>🔍 判定しています…</p><p class="muted small">電波が弱いときは「送信待ち」になります。</p></div>';
-      await flush(item.cid);
+      // 判定には大きい画像（短い辺 800px 以上）、保存と表示には小さい画像を使う
+      const big = await shrink(file, 1600, 0.88, 900000);
+      if (draft && draft.pid === pid) {
+        if (draft.images.length < MAX_SHOTS) draft.images.push(big);
+      } else {
+        current = null;
+        const photo = await shrink(file, 1024, 0.78, 330000);
+        rb.innerHTML = '<div class="card center"><p>📍 位置を確かめています…</p></div>';
+        const at = Date.now();
+        const g = (lastGps && at - lastGps.at < 60000) ? lastGps : await getGps(8000);
+        draft = { cid: U.newId(), pid, photo, images: [big], draft: true, lat: g ? g.lat : null, lng: g ? g.lng : null, acc: g ? g.acc : null, at };
+      }
+      await Queue.put(draft);
+      rb.innerHTML = '';
     } catch (e) { U.toast('写真を読み込めませんでした', true); rb.innerHTML = ''; }
     busy = false;
+    update();
+  }
+
+  async function sendDraft() {
+    if (busy || !draft) return;
+    busy = true;
+    const item = Object.assign({}, draft, { draft: false });
+    await Queue.put(item);
+    draft = null;
+    Model.setPhoto(item.cid, item.photo);
+    drawDraft();
+    $('#resultbox').innerHTML = '<div class="card center"><p>🔍 判定しています…</p><p class="muted small">電波が弱いときは「送信待ち」になります。</p></div>';
+    await flush(item.cid);
+    busy = false;
+  }
+  async function dropDraft() {
+    if (!draft) return;
+    await Queue.remove(draft.cid);
+    draft = null;
+    update();
   }
 
   let flushing = false;
@@ -179,10 +270,11 @@ window.App = (function () {
     if (flushing || !me()) return;
     flushing = true;
     try {
-      const items = await Queue.all();
+      const items = (await Queue.all()).filter((it) => it.pid === pid && !it.draft);
       pendingN = items.length;
+      if (!busy) await loadDraft();
       for (const it of items) {
-        const r = await Api.call({ action: 'observe', pid, cid: it.cid, photo: it.photo, lat: it.lat, lng: it.lng, acc: it.acc, at: it.at });
+        const r = await Api.call({ action: 'observe', cid: it.cid, photo: it.photo, images: it.images, lat: it.lat, lng: it.lng, acc: it.acc, at: it.at });
         if (r.network) break;                       // 電波がない：残して次の機会に
         if (!r.ok) {                                 // 受け付けられない（上限・形式など）：残しても直らないので消して知らせる
           await Queue.remove(it.cid); U.toast(r.error || '送れませんでした', true); continue;
@@ -190,7 +282,7 @@ window.App = (function () {
         await Queue.remove(it.cid);
         if (typeof focusCid !== 'string' || focusCid === it.cid) current = { id: it.cid, result: r.result, cands: r.cands };
       }
-      pendingN = (await Queue.all()).length;
+      pendingN = (await Queue.all()).filter((it) => it.pid === pid && !it.draft).length;
     } finally { flushing = false; }
     await Model.syncNow();
     if (tab === 'shoot') update();
@@ -199,8 +291,8 @@ window.App = (function () {
   // 結果カード（サーバーに保存した観察をまとめ直したもの）
   function plantCard(p, full) {
     if (!p) return '';
-    return `<div class="plant"><h4>${esc(p.name)} <small>${esc(p.sci)}・${esc(p.family)}</small></h4><p>${esc(p.summary)}</p>
-      ${full ? `<p><b>見分けるポイント</b><br>${esc(p.traits)}</p>${p.caution ? `<p class="caution">⚠️ ${esc(p.caution)}</p>` : ''}` : ''}</div>`;
+    return `<div class="plant"><h4>${esc(p.name)} <small>${esc(p.sci)}${p.family ? '・' + esc(p.family) : ''}</small></h4><p>${esc(p.summary)}</p>
+      ${full ? `${p.traits ? `<p><b>見分けるポイント</b><br>${esc(p.traits)}</p>` : ''}${p.caution ? `<p class="caution">⚠️ ${esc(p.caution)}</p>` : ''}` : ''}</div>`;
   }
   function stateTag(o) { const s = C.STATE[o.state] || C.STATE.error; return `<span class="stag" style="--c:${s.color}">${s.icon} ${s.label}</span>`; }
   function resultCardRaw(cur) { return `<div class="card"><p>保存しました。しばらくして表示されます…</p></div>`; }
@@ -216,9 +308,14 @@ window.App = (function () {
     const shown = o.plant || first;
     return `<section class="card result">
       <div class="rhead">${o.photo ? `<img class="ph" data-photo="${o.id}" ${Model.cachedPhoto(o.id) ? `src="${Model.cachedPhoto(o.id)}"` : ''} alt="">` : ''}<div>${stateTag(o)}<div class="muted small">${U.hm(o.at)}${o.lat != null ? ' 📍' : ' （位置なし）'}</div></div></div>
-      ${head}${GAME && o.pid === pid && o.found && Kusa.has(o.plantId) ? '<button class="btn block big" data-tab="game">🌱 くさのこに会う</button>' : ''}${plantCard(shown, true)}
+      ${head}${charLine(o)}${plantCard(shown, true)}
       ${choiceButtons(o, ai, first, second)}
     </section>`;
+  }
+  function charLine(o) {
+    if (!GAME || o.pid !== pid || !o.found || !o.plantId) return '';
+    if (Kusa.has(o.plantId) || model.chars[o.plantId]) return '<button class="btn block big" data-tab="game">🌱 くさのこに会う</button>';
+    return model.status.gen ? '<p class="small">🥚 この植物のキャラを準備しています。あとで「なかま」を見てね。</p>' : '';
   }
   function choiceButtons(o, ai, first, second) {
     const b = [];
@@ -254,7 +351,7 @@ window.App = (function () {
   // 候補から選ぶ／名前を入れる（ダイアログ代わりに下のシートを入れ替える）
   function pickList(id) {
     const o = model.obs.find((x) => x.id === id);
-    const ids = (o && o.cands) || Model.plants.map((p) => p.id);
+    const ids = (o && o.cands) || Model.plants.map((p) => p.id);   // 図鑑にない植物の候補もふくむ
     const list = ids.map((i) => Model.plant(i)).filter(Boolean);
     $('#sheet').innerHTML = `<div class="sheet" data-x="closesheet"><div class="sheetbox" data-stop="1"><h3>どれに近い？</h3>
       <input id="pickq" placeholder="名前で絞り込む" autocomplete="off">
@@ -270,7 +367,7 @@ window.App = (function () {
   }
   function pickItems(list, id, q) {
     const f = list.filter((p) => !q || p.name.indexOf(q) >= 0);
-    return f.map((p) => `<button class="pickitem" data-confirm="${id}" data-plant="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.hint)}</small></button>`).join('') || '<p class="muted">見つかりません</p>';
+    return f.map((p) => `<button class="pickitem" data-confirm="${id}" data-plant="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.hint || p.sci)}</small></button>`).join('') || '<p class="muted">見つかりません</p>';
   }
   function freeForm(id) {
     $('#sheet').innerHTML = `<div class="sheet" data-x="closesheet"><div class="sheetbox" data-stop="1"><h3>名前を入れる</h3>
@@ -279,7 +376,7 @@ window.App = (function () {
       <button class="btn ghost block" data-x="closesheet">やめる</button></div></div>`;
   }
   async function confirm(id, plant, free) {
-    const r = await Api.call({ action: 'confirm', pid, id, plant, free: free || '' });
+    const r = await Api.call({ action: 'confirm', id, plant, free: free || '' });
     if (!r.ok) { U.toast(r.error || '保存できませんでした', true); return; }
     U.toast('保存しました');
     await Model.syncNow();
@@ -359,7 +456,7 @@ window.App = (function () {
 
   // ---------- なかま（くさのこ。中身は js/game/） ----------
   function renderGame() {
-    Kusa.render($('#main'), model.obs, pid, { pid, obs: () => model.obs, plant: Model.plant, store: LS, mock: Api.MOCK, month: Number(P.get('month')) || 0 });
+    Kusa.render($('#main'), model.obs, pid, { pid, chars: model.chars, gen: model.status.gen, obs: () => model.obs, plant: Model.plant, store: LS, mock: Api.MOCK, month: Number(P.get('month')) || 0 });
   }
 
   // ---------- 管理（?host） ----------
@@ -370,12 +467,24 @@ window.App = (function () {
     }
     const all = model.obs, none = all.filter((o) => ['none', 'unknown', 'free', 'error'].includes(o.state));
     const cnt = {}; none.forEach((o) => { const k = (o.zone || '?') + ' / ' + o.month + '月'; cnt[k] = (cnt[k] || 0) + 1; });
-    setMain(`<section class="card"><h3>集計</h3><p>観察 ${all.length}件・確定 ${all.filter((o) => o.state === 'confirmed').length}・AIのみ ${all.filter((o) => o.state === 'ai').length}・要確認 ${all.filter((o) => o.state === 'review').length}・未同定/名前入力 ${none.length}</p>
+    const s = model.status, chars = Object.keys(model.chars);
+    if (document.activeElement && /^ev(name|code)$/.test(document.activeElement.id)) return;
+    setMain(`<section class="card"><h3>イベント</h3>
+      <p class="small">${s.event ? `開催中：<b>${esc(s.event.name)}</b>（参加の言葉「${esc(s.code)}」）` : '開いていません。撮った記録は本人にだけ見えます。'}</p>
+      <label class="lbl">イベント名</label><input id="evname" maxlength="30" value="${esc(s.event ? s.event.name : '')}">
+      <label class="lbl">参加の言葉（新しく登録する人は必ず必要になります）</label><input id="evcode" maxlength="20" value="${esc(s.code)}">
+      <div class="row2"><button class="btn" data-x="evopen">開く</button><button class="btn ghost" data-x="evclose">終える</button></div></section>
+      <section class="card"><h3>キャラ作り</h3>
+      <p class="small">${s.gen ? `順番待ち ${s.queue || 0}件・できたキャラ ${chars.length}体` : 'GEN_API_KEY が未設定なので、AIのキャラ作りは止まっています。'}</p>
+      ${s.gen ? '<button class="btn ghost block" data-x="prepare">図鑑の植物ぜんぶのキャラを先に作る</button>' : ''}
+      ${chars.map((id) => { const c = model.chars[id]; return `<div class="hrow"><img class="th" data-photo="${esc(c.ch.sheet)}" alt=""><span>${esc(c.ch.name)}<br><small class="muted">${esc(c.plant.summary)}　クイズ：${esc(c.ch.quiz.q)} → ${esc(c.ch.quiz.options[c.ch.quiz.answer])}　${c.plant.caution ? '⚠️' + esc(c.plant.caution) : ''}</small></span>
+        <span><button class="btn small ghost" data-char="${esc(id)}" data-s="redo">作り直す</button><button class="btn small ghost" data-char="${esc(id)}" data-s="off">使わない</button></span></div>`; }).join('')}</section>
+      <section class="card"><h3>集計</h3><p>観察 ${all.length}件・確定 ${all.filter((o) => o.state === 'confirmed').length}・AIのみ ${all.filter((o) => o.state === 'ai').length}・要確認 ${all.filter((o) => o.state === 'review').length}・未同定/名前入力 ${none.length}</p>
       <p class="muted small">DBに足したい候補（候補外だった地点と月）：</p>
       <ul>${Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]).map((k) => `<li>${esc(k)}：${cnt[k]}件</li>`).join('') || '<li>なし</li>'}</ul></section>
       <section class="card"><h3>書き出し</h3><div class="row2"><button class="btn ghost" data-x="csv">CSV</button><button class="btn ghost" data-x="geojson">GeoJSON</button></div></section>
       <section class="card"><h3>記録（隠す）</h3>${all.slice().reverse().map((o) => `<div class="hrow"><span>${esc(o.icon)} ${esc(o.name)}・${esc(o.label)}</span><button class="btn small ghost" data-hide="${o.id}" data-h="${o.hidden ? 0 : 1}">${o.hidden ? '出す' : '隠す'}</button></div>`).join('')}</section>
-      <section class="card"><h3>全消去</h3><button class="btn ghost block" data-x="reset">全データを消す</button></section>`);
+      <section class="card"><h3>全消去</h3><p class="small">参加者の登録と記録をすべて消します。作ったキャラは残ります。</p><button class="btn ghost block" data-x="reset">記録を消す</button></section>`);
   }
   function finalName(o) { return o.state === 'free' ? o.confirm.free : (o.plant ? o.plant.name : ''); }
   function download(name, text, type) {
@@ -395,13 +504,20 @@ window.App = (function () {
 
   // ---------- イベント ----------
   async function onChange(e) {
-    if (e.target.id === 'fphoto' && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; onPhoto(f); }
+    if ((e.target.id === 'fphoto' || e.target.id === 'fmore') && e.target.files[0]) { const f = e.target.files[0]; e.target.value = ''; onPhoto(f); }
   }
   async function onClick(e) {
     const t = e.target;
     const q = (s) => t.closest(s);
     if (q('[data-stop]') && !q('[data-x],[data-confirm],[data-del],[data-tab]') ) return;
     if (q('[data-icon]')) { joinIcon = q('[data-icon]').dataset.icon; document.querySelectorAll('.ico').forEach((b) => b.classList.toggle('on', b.dataset.icon === joinIcon)); return; }
+    if (q('[data-pass]')) { if (joinPass.length < 3) joinPass.push(Number(q('[data-pass]').dataset.pass)); $('#passbox').textContent = passText(); return; }
+    if (q('[data-char]')) {
+      const b = q('[data-char]');
+      const r = await Api.call({ action: 'host.char', id: b.dataset.char, status: b.dataset.s });
+      if (!r.ok) U.toast(r.error, true); else await Model.syncNow();
+      return;
+    }
     if (q('[data-tab]')) { setTab(q('[data-tab]').dataset.tab); return; }
     if (q('[data-confirm]')) { const b = q('[data-confirm]'); await confirm(b.dataset.confirm, b.dataset.plant, ''); return; }
     if (q('[data-open]')) { openSheet(q('[data-open]').dataset.open); return; }
@@ -409,7 +525,7 @@ window.App = (function () {
     if (q('[data-del]')) {
       const id = q('[data-del]').dataset.del;
       if (!window.confirm('この記録を消しますか？')) return;
-      const r = await Api.call({ action: 'del', pid, id });
+      const r = await Api.call({ action: 'del', id });
       if (!r.ok) U.toast(r.error, true); else { closeSheet(); if (current && current.id === id) current = null; await Model.syncNow(); }
       return;
     }
@@ -417,15 +533,27 @@ window.App = (function () {
     const x = q('[data-x]'); if (!x) return;
     const k = x.dataset.x;
     if (k === 'reload') location.reload();
-    else if (k === 'join') join(false);
-    else if (k === 'claim') join(true);
-    else if (k === 'other') { $('#jname').value = ''; renderJoin(); }
+    else if (k === 'join') join();
+    else if (k === 'passclear') { joinPass = []; $('#passbox').textContent = passText(); }
+    else if (k === 'switch') switchUser();
+    else if (k === 'enter') enterEvent();
+    else if (k === 'evopen' || k === 'evclose') {
+      const r = await Api.call({ action: 'host.event', name: $('#evname').value, code: $('#evcode').value, open: k === 'evopen' });
+      if (!r.ok) U.toast(r.error, true); else { document.activeElement.blur(); U.toast(k === 'evopen' ? '開きました' : '終えました'); Model.reset(); await Model.syncNow(); }
+    }
+    else if (k === 'prepare') {
+      if (!window.confirm('図鑑の植物のうち、キャラがないものを順に作ります（1体およそ0.05ドル、最大で約40体）。よいですか？')) return;
+      const r = await Api.call({ action: 'host.prepare' });
+      U.toast(r.ok ? r.added + '件を順番待ちに入れました' : r.error, !r.ok); await Model.syncNow();
+    }
     else if (k === 'flush') flush();
+    else if (k === 'send') sendDraft();
+    else if (k === 'dropdraft') dropDraft();
     else if (k === 'closesheet') { if (e.target === x || x.tagName === 'BUTTON') closeSheet(); }
     else if (k === 'pick') pickList(x.dataset.id);
     else if (k === 'free') freeForm(x.dataset.id);
     else if (k === 'freesave') { const v = $('#freename').value.trim(); if (!v) { U.toast('名前を入れてください', true); return; } await confirm(x.dataset.id, 'FREE', v); }
-    else if (k === 'hostlogin') { const key = $('#hkey').value; const r = await Api.call({ action: 'host.check', key }); if (r.ok) { hostKey = key; update(); } else U.toast(r.error || 'パスコードが違います', true); }
+    else if (k === 'hostlogin') { const key = $('#hkey').value; const r = await Api.call({ action: 'host.check', key }); if (r.ok) { hostKey = key; Api.setAuth({ pid, token, key }); Model.reset(); await Model.syncNow(); } else U.toast(r.error || 'パスコードが違います', true); }
     else if (k === 'csv') exportCsv();
     else if (k === 'geojson') exportGeo();
     else if (k === 'reset') {

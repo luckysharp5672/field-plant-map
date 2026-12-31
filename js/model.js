@@ -4,7 +4,8 @@
 // ============================================================
 window.Model = (function () {
   const C = window.CONTENT;
-  let rows = [], epoch = 0;
+  let rows = [], epoch = 0, total = 0, gen = 0;
+  let status = {}, species = {}, chars = {};
   let syncing = false;
   const listeners = [];
   const photos = {}, photoWait = {};
@@ -15,22 +16,29 @@ window.Model = (function () {
     plants = p.plants; zones = z.zones;
     plantById = {}; plants.forEach((x) => { plantById[x.id] = x; });
   }
-  const plant = (id) => plantById[id] || null;
+  // 図鑑にない植物は、キャラと一緒に作った説明か、判定が返した名前を使う
+  const plant = (id) => plantById[id] || (chars[id] && chars[id].plant) || species[id] || null;
 
   async function sync() {
     if (syncing) return null;
     syncing = true;
+    const mine = gen;
     try {
-      const r = await Api.call({ action: 'sync', from: rows.length, epoch });
+      const r = await Api.call({ action: 'sync', from: total, epoch });
+      if (mine !== gen) return null;          // 途中で使う人が変わった
       if (!r.ok) return r;
       if (r.epoch !== epoch || r.from === 0) rows = [];
       epoch = r.epoch;
+      total = r.total;
       rows = rows.concat(r.rows);
+      status = { authed: r.authed, event: r.event, member: r.member, gen: r.gen, code: r.code, queue: r.queue };
       const m = build();
       listeners.forEach((fn) => fn(m));
       return r;
-    } finally { syncing = false; }
+    } finally { if (mine === gen) syncing = false; }
   }
+  // 見える範囲が変わったとき（ログイン・使う人の切り替え・イベント参加）は、最初から読み直す
+  function reset() { gen++; syncing = false; rows = []; total = 0; status = {}; Object.keys(photos).forEach((k) => delete photos[k]); Object.keys(photoWait).forEach((k) => delete photoWait[k]); }
   async function syncNow() {
     for (let i = 0; i < 40; i++) {
       const r = await sync();
@@ -54,6 +62,13 @@ window.Model = (function () {
 
   function build() {
     const people = {}, obs = {}, order = [], hidden = {}, deleted = {}, conf = {};
+    species = {}; chars = {};
+    rows.forEach((r) => {   // 先に、図鑑にない植物の名前とできたキャラを集める
+      let d; try { d = JSON.parse(r[5] || '{}'); } catch (e) { return; }
+      const sp = d.ai && d.ai.species;
+      if (sp) species[sp.id] = { id: sp.id, name: sp.name, sci: sp.sci, family: sp.family, summary: '', traits: '', hint: '', habitats: [] };
+      if (String(r[3]) === 'char') { if (d.status === 'ready') chars[r[4]] = d; else if (d.status !== 'failed') delete chars[r[4]]; }
+    });
     rows.forEach((r) => {
       const ts = Number(r[0]), pid = String(r[1]), name = String(r[2]), kind = String(r[3]), key = String(r[4]);
       let d; try { d = JSON.parse(r[5] || '{}'); } catch (e) { return; }
@@ -80,7 +95,7 @@ window.Model = (function () {
       o.found = o.state === 'confirmed' || o.state === 'ai' || o.state === 'free'; // 図鑑に数えるもの
       list.push(o);
     });
-    return { people, obs: list, visible: list.filter((o) => !o.hidden), total: rows.length };
+    return { people, obs: list, visible: list.filter((o) => !o.hidden), total: rows.length, chars, status };
   }
 
   // ---- 写真 ----
@@ -125,7 +140,7 @@ window.Model = (function () {
     return Narrow.candidates(data, lat, lng, month, {}, 30);
   }
 
-  return { loadData, plant, sync, syncNow, onChange, build, photo, setPhoto, cachedPhoto, fillPhotos, forceRebuild, guide,
+  return { loadData, plant, reset, sync, syncNow, onChange, build, photo, setPhoto, cachedPhoto, fillPhotos, forceRebuild, guide,
     get plants() { return plants; }, get zones() { return zones; } };
 })();
 
