@@ -180,7 +180,7 @@ window.App = (function () {
     if (rb && current) {
       const o = model && model.obs.find((x) => x.id === current.id);
       rb.innerHTML = o ? resultCard(o) : current.result ? resultCardRaw(current) : '';
-      Model.fillPhotos(rb);
+      Model.fillPhotos(rb); Samples.fill(rb);
     } else if (rb) rb.innerHTML = '';
   }
 
@@ -308,9 +308,16 @@ window.App = (function () {
     const shown = o.plant || first;
     return `<section class="card result">
       <div class="rhead">${o.photo ? `<img class="ph" data-photo="${o.id}" ${Model.cachedPhoto(o.id) ? `src="${Model.cachedPhoto(o.id)}"` : ''} alt="">` : ''}<div>${stateTag(o)}<div class="muted small">${U.hm(o.at)}${o.lat != null ? ' 📍' : ' （位置なし）'}</div></div></div>
-      ${head}${charLine(o)}${plantCard(shown, true)}
+      ${head}${sampleBlock(o, first, second)}
       ${choiceButtons(o, ai, first, second)}
+      ${charLine(o)}${plantCard(shown, true)}
     </section>`;
+  }
+  // 確定する前は、候補の見本写真を見せる。確定したあとは、決めた植物の見本
+  function sampleBlock(o, first, second) {
+    if (o.state === 'confirmed' || o.state === 'free') return Samples.html(o.plant);
+    if (!first) return '';
+    return `<p class="small"><b>見本の写真と見比べて</b>から確定してください。</p>${Samples.html(first)}${Samples.html(second)}`;
   }
   function charLine(o) {
     if (!GAME || o.pid !== pid || !o.found || !o.plantId) return '';
@@ -340,12 +347,13 @@ window.App = (function () {
     const mine = o.pid === pid;
     $('#sheet').innerHTML = `<div class="sheet" data-x="closesheet"><div class="sheetbox" data-stop="1">
       <div class="rhead"><img class="ph" data-photo="${o.id}" ${Model.cachedPhoto(o.id) ? `src="${Model.cachedPhoto(o.id)}"` : ''} alt=""><div>${stateTag(o)}<b class="big2">${esc(o.label)}</b><div class="muted small">${esc(o.icon)} ${esc(o.name)}・${U.hm(o.at)}</div></div></div>
+      ${sampleBlock(o, first, second)}
       ${plantCard(o.plant, true)}
       ${ai.reason ? `<p class="muted small">AIの見立て：${esc(ai.reason)}</p>` : ''}
       ${choiceButtons(o, ai, first, second)}
       <div class="row2">${mine ? `<button class="link small" data-del="${o.id}">この記録を消す</button>` : '<span></span>'}<button class="btn ghost small" data-x="closesheet">閉じる</button></div>
     </div></div>`;
-    Model.fillPhotos($('#sheet'));
+    Model.fillPhotos($('#sheet')); Samples.fill($('#sheet'));
   }
 
   // 候補から選ぶ／名前を入れる（ダイアログ代わりに下のシートを入れ替える）
@@ -367,7 +375,17 @@ window.App = (function () {
   }
   function pickItems(list, id, q) {
     const f = list.filter((p) => !q || p.name.indexOf(q) >= 0);
-    return f.map((p) => `<button class="pickitem" data-confirm="${id}" data-plant="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.hint || p.sci)}</small></button>`).join('') || '<p class="muted">見つかりません</p>';
+    return f.map((p) => `<button class="pickitem" data-x="preview" data-id="${id}" data-plant="${p.id}"><b>${esc(p.name)}</b><small>${esc(p.hint || p.sci)}</small></button>`).join('') || '<p class="muted">見つかりません</p>';
+  }
+  function previewPick(id, plant) {
+    const p = Model.plant(plant), o = model.obs.find((x) => x.id === id);
+    if (!p || !o) return;
+    $('#sheet').innerHTML = `<div class="sheet" data-x="closesheet"><div class="sheetbox" data-stop="1"><h3>${esc(p.name)} で合っていますか？</h3>
+      ${o.photo || Model.cachedPhoto(id) ? `<p class="small">あなたの写真</p><img class="ph" data-photo="${id}" ${Model.cachedPhoto(id) ? `src="${Model.cachedPhoto(id)}"` : ''} alt="">` : ''}
+      ${Samples.html(p)}
+      <button class="btn block big" data-confirm="${id}" data-plant="${p.id}">${esc(p.name)} で確定</button>
+      <button class="btn ghost block" data-x="pick" data-id="${id}">ほかの候補を見る</button></div></div>`;
+    Model.fillPhotos($('#sheet')); Samples.fill($('#sheet'));
   }
   function freeForm(id) {
     $('#sheet').innerHTML = `<div class="sheet" data-x="closesheet"><div class="sheetbox" data-stop="1"><h3>名前を入れる</h3>
@@ -551,6 +569,7 @@ window.App = (function () {
     else if (k === 'dropdraft') dropDraft();
     else if (k === 'closesheet') { if (e.target === x || x.tagName === 'BUTTON') closeSheet(); }
     else if (k === 'pick') pickList(x.dataset.id);
+    else if (k === 'preview') previewPick(x.dataset.id, x.dataset.plant);
     else if (k === 'free') freeForm(x.dataset.id);
     else if (k === 'freesave') { const v = $('#freename').value.trim(); if (!v) { U.toast('名前を入れてください', true); return; } await confirm(x.dataset.id, 'FREE', v); }
     else if (k === 'hostlogin') { const key = $('#hkey').value; const r = await Api.call({ action: 'host.check', key }); if (r.ok) { hostKey = key; Api.setAuth({ pid, token, key }); Model.reset(); await Model.syncNow(); } else U.toast(r.error || 'パスコードが違います', true); }
