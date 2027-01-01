@@ -49,7 +49,7 @@ window.Kusa = (function () {
 
   // 1体ごとの色合いと大きさ（最初に撮った記録で決まる）
   function look(n) { const h = n ? hash(n.seed) : 0; return n ? `filter:hue-rotate(${(h % 25) - 12}deg);--size:${0.92 + (h >> 8) % 17 / 100}` : ''; }
-  const sprite = (ch, n, cls) => `<img class="kspr ${cls || ''}" src="${ch.front}" alt="${esc(ch.name)}" style="${look(n)}">`;
+  const sprite = (ch, n, cls) => `<img class="kspr ${cls || ''}" loading="lazy" src="${ch.front}" alt="${esc(ch.name)}" style="${look(n)}">`;
 
   // ゲーム（Godot）へ持っていくコード。読むのは godot/scripts/core/roster.gd
   // pins は植物を見つけた場所（新しい順に 200 件まで）。btoa は日本語を扱えないので \u の形にする
